@@ -1017,6 +1017,38 @@ async function run() {
     if (season) assert(/^\S*\s*Chinook possible [A-Z][a-z]+day: a warm west wind$/.test(far.trim()), `4 days out reads "possible" with just the day, got "${far}"`);
   }
 
+  // 11g) The forecast averages two models (ECMWF, ICON): both are asked for, numbers averaged,
+  // wind directions averaged as directions, a trace in one model stays dry, and hours/days
+  // past both models' reach are dropped
+  {
+    const f = buildForecast(), H = f.hourly, D = f.daily, C = f.current, M = ["ecmwf_ifs", "icon_seamless"];
+    const split = (blk, fn) => { for (const k of Object.keys(blk)) { if (k === "time") continue; M.forEach((m, j) => { blk[k + "_" + m] = fn(k, blk[k], j); }); delete blk[k]; } };
+    const ni = H.time.indexOf(C.time.slice(0, 13) + ":00"), N = H.time.length;
+    split(H, (k, v, j) => v.map((x, i) => i >= N - 5 ? null : j === 1 && i >= N - 10 ? null
+      : k === "temperature_2m" ? x + (j ? 2 : -2) : k === "wind_direction_10m" ? (j ? 10 : 350)
+      : k === "precipitation" ? (i === ni + 2 ? (j ? 0 : 0.1) : x) : k === "weather_code" ? (i === ni + 2 ? (j ? 2 : 61) : x) : x));
+    split(D, (k, v, j) => v.map((x, i) => i === v.length - 1 ? null : x));
+    split(C, (k, v) => v);
+    let asked = "";
+    const bctx = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ["geolocation"], geolocation: { latitude: 51.05, longitude: -114.07 } });
+    const bp = await bctx.newPage();
+    await bp.route(/geocoding-api\.open-meteo\.com\/v1\/reverse/, (r) => r.fulfill(json({ results: [{ name: "Calgary", admin1: "AB", country: "Canada", country_code: "CA", latitude: 51.05, longitude: -114.07 }] })));
+    await bp.route(/api\.open-meteo\.com\/v1\/forecast/, (r) => { asked = r.request().url(); r.fulfill(json(f)); });
+    await bp.route(/(archive-api|air-quality-api)\.open-meteo\.com/, (r) => r.fulfill(json({ daily: { time: [] }, current: { us_aqi: 20 } })));
+    await bp.route(/(api\.rainviewer\.com|tilecache\.rainviewer\.com|api\.mapbox\.com|tile\.openstreetmap\.org|cdnjs\.cloudflare\.com)/, (r) => r.abort());
+    await bp.goto(URL); await bp.waitForSelector("#result:not(.hidden)", { timeout: 20000 });
+    assert(/models=ecmwf_ifs,icon_seamless/.test(asked), `asks for both models, got ${asked}`);
+    const cells = await bp.$$eval("#hourly .cell", (cs) => cs.map((c) => c.dataset.iso));
+    assert(cells.length > 0, "hourly strip renders from blended data");
+    const nowCell = await bp.$eval("#hourly .cell.now .big", (e) => e.textContent);
+    assert(nowCell === Math.round(buildForecast().hourly.temperature_2m[ni]) + "°", `temperature is the average of the two, got ${nowCell}`);
+    const trace = await bp.$eval(`#hourly .cell[data-iso="${H.time[ni + 2]}"]`, (c) => c.textContent);
+    assert(!/mm|cm/.test(trace), `a trace in one model alone stays dry, got "${trace}"`);
+    const nd = await bp.$$eval("#daily .cell", (cs) => cs.length);
+    assert(nd === D.time.length - 1, `days neither model covers are dropped, got ${nd} of ${D.time.length}`);
+    await bctx.close();
+  }
+
   // 11b) Each daily icon follows the amounts in its own hours: snow before dawn belongs to the
   // night before (6 PM–9 AM) and doesn't make the day's icon "rain and snow"; a night's icon
   // weighs its amount like a day's (5 cm isn't heavy, whatever one hour's label says).
