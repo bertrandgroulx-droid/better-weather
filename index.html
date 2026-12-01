@@ -262,7 +262,8 @@
   .ih-banner .t { flex: 1; line-height: 1.3; } .ih-banner .t small { display: block; color: var(--muted); font-size: 0.78rem; }
   .ih-banner .go { border: 0; border-radius: 999px; background: var(--accent); color: #14181f; padding: 7px 12px; font: inherit; font-size: 0.85rem; cursor: pointer; }
   .ih-banner .x { border: 0; background: none; color: var(--muted); font-size: 1rem; padding: 4px; cursor: pointer; }
-  .fcast.chinook { color: #ffd9a8; } /* warm amber: a chinook is a warm wind */
+  .fcast.chinook { color: #ffd9a8; }
+  .stale-note { display: table; margin: 5px auto 0; padding: 2px 12px; border-radius: 999px; background: rgba(255,209,102,0.14); color: #ffd9a8; font-size: 0.8rem; } /* warm amber: a chinook is a warm wind */
   .fcast .ck-ic { font-size: 0.9em; }
   .fcast { width: 0; min-width: 100%; } /* a long line wraps rather than widening the card (its columns size to content) */
   /* rain within ~6h: flash the line twice to draw the eye */
@@ -1094,10 +1095,11 @@
         <li><span class="i">☀️</span><span><b>Daylight through the year.</b> <span class="d">Tap the “Daylight” line for the daylight band widening toward summer and pinching toward winter — a full year on screen, slidable a year back or ahead, with a yellow ← NOW button to jump back. Dots mark the solstices, rings the equinoxes, dotted lines the clock changes, and a brighter band inside shows the vitamin D hours (Sun above 45°) — a one-line key sits under the chart, and “More” opens the details. The readout gives sunrise and sunset with their compass bearings, day length, the vitamin D window, and the change from the day before; a card beneath shows where the Sun is overhead and how high it climbs at noon here. Sun times are computed on-device, so it works offline for any place.</span></span></li>
         <li><span class="i">🗺️</span><span><b>Live radar map.</b> <span class="d">Animated precipitation you can slide back through time. Rain runs green to red and snow pale blue to violet, using RainViewer’s snow estimate; place names sit above the radar.</span></span></li>
         <li><span class="i">🔓</span><span><b>Free &amp; private.</b> <span class="d">Powered by Open-Meteo — no keys, no tracking, no sign-in.</span></span></li>
-        <li><span class="i">📲</span><span><b>Add to your home screen.</b> <span class="d">Runs full-screen like an app, works offline from the last forecast, and quietly updates itself to the latest version. The button below shows how, for iPhone or Android (on Android, Chrome can install it in one tap); after a few visits a one-time reminder offers the same, and neither shows once it runs from the home screen.<br><button type="button" class="ih-btn" id="installHow">📲 How to add it</button></span></span></li>
+        <li><span class="i">📲</span><span><b>Add to your home screen.</b> <span class="d">Runs full-screen like an app, keeps working from the last forecast when offline, and quietly updates itself to the latest version. The button below shows how, for iPhone or Android (on Android, Chrome can install it in one tap); after a few visits a one-time reminder offers the same, and neither shows once it runs from the home screen.<br><button type="button" class="ih-btn" id="installHow">📲 How to add it</button></span></span></li>
         <li class="about-sep">How the forecast works</li>
         <li><span class="i">🌡️</span><span><b>Now vs. the hourly forecast.</b> <span class="d">The big temperature on the card is Open-Meteo’s current estimate, refreshed every 15 minutes — a model’s best guess for right now, not a single weather station’s thermometer. The Now column in Hourly is the forecast for the top of the hour, so on a warming morning or a cooling evening the two can differ by a degree or so.</span></span></li>
         <li><span class="i">🕑</span><span><b>Local time.</b> <span class="d">Every time shown — sunrise, the hours, the outlook — is the place’s local time by your phone’s own time-zone rules, so it matches your clock and the Daylight and Moon panels, and follows a rule change as soon as your phone does (Alberta stayed on UTC−6 from November 2026). Now and Today are placed by the actual time there, so they stay right even if the forecast was loaded a while ago.</span></span></li>
+        <li><span class="i">💾</span><span><b>When the forecast can’t load.</b> <span class="d">The last forecast for each of your recent places (up to six) is kept on your phone. If the weather service is down or you’re offline, the app shows it with a tag saying when it’s from — e.g. “Forecast from 6:23 AM · couldn’t update” — and tries again every couple of minutes, swapping in the fresh forecast as soon as it can. Now and Today still follow the clock.</span></span></li>
         <li><span class="i">🧮</span><span><b>Two models, averaged.</b> <span class="d">The forecast is the average of the European (ECMWF) and German (ICON) weather models. Checked against what Calgary’s airport measured in October–November 2026, both beat the default model, and their average had fewer false alarms than either alone. ICON looks about a week ahead, so later days are ECMWF’s alone, and the daily strip ends where ECMWF does, about two weeks out.</span></span></li>
         <li><span class="i">🕰️</span><span><b>History.</b> <span class="d">Recent past days are the model’s best estimate; days older than ~5 days switch to observation-based reanalysis — what actually happened. (Chance-of-rain stays model-based.)</span></span></li>
         <li><span class="i">📐</span><span><b>An area, not a pinpoint.</b> <span class="d">Each forecast covers a small area — typically <span class="u-cell">1–3 km</span> across near towns, larger in remote spots — not one exact address. The yellow circle on the Map marks it.</span></span></li>
@@ -4327,6 +4329,29 @@
   // `silent`: refresh in place without flashing the loading screen — used when the
   // tab regains focus after being idle. The current forecast stays on screen until
   // fresh data arrives (and stays put if a silent refresh fails).
+  // The last good forecast for each place is kept on the phone, so when the weather service is
+  // down (or the phone is offline) the app shows it, says how old it is, and keeps retrying.
+  var FC_KEEP = 6, staleTimer = 0;
+  function fcKey(loc) { return "bw-fc:" + (+loc.lat).toFixed(3) + "," + (+loc.lon).toFixed(3); }
+  function saveForecast(loc, d) {
+    try {
+      var idx = JSON.parse(localStorage.getItem("bw-fc-index") || "[]"), k = fcKey(loc);
+      idx = idx.filter(function (x) { return x !== k; }); idx.unshift(k);
+      idx.slice(FC_KEEP).forEach(function (x) { localStorage.removeItem(x); });
+      localStorage.setItem(k, JSON.stringify({ ts: Date.now(), d: d }));
+      localStorage.setItem("bw-fc-index", JSON.stringify(idx.slice(0, FC_KEEP)));
+    } catch (e) { /* storage full or unavailable: nothing kept */ }
+  }
+  function savedForecast(loc) {
+    try { var s = JSON.parse(localStorage.getItem(fcKey(loc)) || "null"); return s && s.d ? s : null; } catch (e) { return null; }
+  }
+  // Fresh forecast if the service answers; otherwise the saved one, marked with its age.
+  function getWeatherKept(loc) {
+    return getWeather(loc).then(function (d) { saveForecast(loc, d); return d; }, function (err) {
+      var s = savedForecast(loc); if (!s) throw err;
+      s.d.staleFrom = s.ts; return s.d;
+    });
+  }
   function show(loc, silent) {
     lastLoc = loc;
     saveLoc(loc); // remember this place so the next open reopens it
@@ -4336,7 +4361,7 @@
     // Fetch the forecast and the ERA5 archive together; the archive is optional
     // and only improves the older history days.
     return Promise.all([
-      getWeather(loc),
+      getWeatherKept(loc),
       getArchive(loc).catch(function () { return null; }),
       getAir(loc).catch(function () { return null; }) // air quality is optional
     ]).then(function (res) {
@@ -4357,7 +4382,14 @@
       // measured, so defer — selectTab lays them out when the tab is shown.
       if (currentTab === "weather") { requestAnimationFrame(layoutStrips); laidOut = true; }
       else { laidOut = false; }
-      lastLoad = Date.now();
+      clearTimeout(staleTimer);
+      if (d.staleFrom) { // the saved forecast: say so, and try again in a couple of minutes
+        var old = new Date(d.staleFrom), sameDay = old.toDateString() === new Date().toDateString();
+        var sl = els.summary.querySelector(".sum-loc");
+        if (sl) sl.insertAdjacentHTML("beforeend", '<span class="stale-note" role="status">Forecast from ' +
+          (sameDay ? "" : old.toLocaleDateString(undefined, { weekday: "short" }) + " ") + clockInTz(old) + ' · couldn’t update</span>');
+        staleTimer = setTimeout(function () { if (lastLoc === loc) show(loc, true); }, 120000);
+      } else lastLoad = Date.now();
     }).catch(function (err) {
       // A silent refresh that fails keeps the existing forecast rather than
       // replacing it with an error screen.

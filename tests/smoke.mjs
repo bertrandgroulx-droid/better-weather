@@ -1049,6 +1049,26 @@ async function run() {
     await bctx.close();
   }
 
+  // 11h) When the weather service fails, the last forecast kept for that place is shown with its age
+  {
+    let down = false;
+    const kctx = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ["geolocation"], geolocation: { latitude: 51.05, longitude: -114.07 } });
+    const kp = await kctx.newPage();
+    await kp.route(/geocoding-api\.open-meteo\.com\/v1\/reverse/, (r) => r.fulfill(json({ results: [{ name: "Calgary", admin1: "AB", country: "Canada", country_code: "CA", latitude: 51.05, longitude: -114.07 }] })));
+    await kp.route(/api\.open-meteo\.com\/v1\/forecast/, (r) => down ? r.fulfill({ status: 503, contentType: "application/json", body: '{"error":true,"reason":"The service is overloaded"}' }) : r.fulfill(json(buildForecast())));
+    await kp.route(/(archive-api|air-quality-api)\.open-meteo\.com/, (r) => r.fulfill(json({ daily: { time: [] }, current: { us_aqi: 20 } })));
+    await kp.route(/(api\.rainviewer\.com|tilecache\.rainviewer\.com|api\.mapbox\.com|tile\.openstreetmap\.org|cdnjs\.cloudflare\.com)/, (r) => r.abort());
+    await kp.goto(URL); await kp.waitForSelector("#result:not(.hidden)", { timeout: 20000 });
+    assert(!(await kp.$(".stale-note")), "a fresh forecast has no age tag");
+    down = true; await kp.reload(); await kp.waitForSelector("#result:not(.hidden)", { timeout: 20000 }); await kp.waitForTimeout(300);
+    const tag = await kp.$eval(".stale-note", (e) => e.textContent).catch(() => "");
+    assert(/^Forecast from .+ · couldn’t update$/.test(tag) && (await kp.$$eval("#hourly .cell", (c) => c.length)) > 0, `service down: the kept forecast shows, with its age, got "${tag}"`);
+    // a place never loaded still says it couldn't load
+    await kp.goto(URL.split("?")[0] + "?lat=10&lon=10&name=Nowhere"); await kp.waitForTimeout(6000);
+    assert(/Couldn't load the weather/.test(await kp.$eval("#status", (e) => e.textContent)), "no kept forecast: the error shows");
+    await kctx.close();
+  }
+
   // 11b) Each daily icon follows the amounts in its own hours: snow before dawn belongs to the
   // night before (6 PM–9 AM) and doesn't make the day's icon "rain and snow"; a night's icon
   // weighs its amount like a day's (5 cm isn't heavy, whatever one hour's label says).
