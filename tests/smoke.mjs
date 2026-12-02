@@ -1029,15 +1029,20 @@ async function run() {
       : k === "precipitation" ? (i === ni + 2 ? (j ? 0 : 0.1) : x) : k === "weather_code" ? (i === ni + 2 ? (j ? 2 : 61) : x) : x));
     split(D, (k, v, j) => v.map((x, i) => i === v.length - 1 ? null : x));
     split(C, (k, v) => v);
-    let asked = "";
+    let asked = "", allAsked = [];
     const bctx = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ["geolocation"], geolocation: { latitude: 51.05, longitude: -114.07 } });
     const bp = await bctx.newPage();
     await bp.route(/geocoding-api\.open-meteo\.com\/v1\/reverse/, (r) => r.fulfill(json({ results: [{ name: "Calgary", admin1: "AB", country: "Canada", country_code: "CA", latitude: 51.05, longitude: -114.07 }] })));
-    await bp.route(/api\.open-meteo\.com\/v1\/forecast/, (r) => { asked = r.request().url(); r.fulfill(json(f)); });
+    await bp.route(/api\.open-meteo\.com\/v1\/forecast/, (r) => { asked = r.request().url(); allAsked.push(asked); r.fulfill(json(f)); });
     await bp.route(/(archive-api|air-quality-api)\.open-meteo\.com/, (r) => r.fulfill(json({ daily: { time: [] }, current: { us_aqi: 20 } })));
     await bp.route(/(api\.rainviewer\.com|tilecache\.rainviewer\.com|api\.mapbox\.com|tile\.openstreetmap\.org|cdnjs\.cloudflare\.com)/, (r) => r.abort());
     await bp.goto(URL); await bp.waitForSelector("#result:not(.hidden)", { timeout: 20000 });
     assert(/models=ecmwf_ifs,icon_seamless/.test(asked), `asks for both models, got ${asked}`);
+    // outside Canada and the northern US, the service's default (no models named)
+    await bp.goto(URL.split("?")[0] + "?lat=51.51&lon=-0.13&name=London"); await bp.waitForTimeout(1500);
+    const lon = allAsked.filter((u) => /latitude=51\.51/.test(u));
+    assert(lon.length && lon.every((u) => !/models=/.test(u)), `London uses the service's default, got ${JSON.stringify(lon)}`);
+    await bp.goto(URL); await bp.waitForSelector("#result:not(.hidden)", { timeout: 20000 });
     const cells = await bp.$$eval("#hourly .cell", (cs) => cs.map((c) => c.dataset.iso));
     assert(cells.length > 0, "hourly strip renders from blended data");
     const nowCell = await bp.$eval("#hourly .cell.now .big", (e) => e.textContent);
