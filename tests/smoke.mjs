@@ -863,6 +863,9 @@ async function run() {
     assert(await wpage.$eval("#condBackdrop .modal", (m) => m.scrollHeight <= m.clientHeight + 1), "Both fits the screen (844 px tall)");
     const bl = await wpage.$$eval("#condBody .cc-ylab", (e) => e.map((t) => t.textContent));
     assert(["Light", "Mod", "Strong", "Severe"].every((b) => bl.includes(b)) && bl.some((b) => /°$/.test(b)), "each chart keeps its own axis");
+    // the fixture runs 14°–22°: 5° gridlines, ending on the first line at least 1° past the data
+    const tl = bl.filter((b) => /°$/.test(b));
+    assert(JSON.stringify(tl) === JSON.stringify(["10°", "15°", "20°", "25°"]), `temperature axis is 10°–25° in 5° steps, got ${JSON.stringify(tl)}`);
     assert(await wpage.$("#condBody .cond-legend.in") && /Wind Gust/.test(await wpage.$eval("#condBody .wind-legend", (e) => e.textContent)), "each chart has its own legend");
     const bRead = await wpage.$eval("#condRead", (e) => e.textContent);
     assert(/Wind\s*\d+ km\/h/.test(bRead) && /Gust\s*\d+ km\/h/.test(bRead) && !(await wpage.$("#condRead .cr-hop")), `Both reads out wind and gust, got "${bRead}"`);

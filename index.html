@@ -3262,16 +3262,19 @@
     var totalW = PADX * 2 + (N - 1) * HR;
     function X(i) { return PADX + i * HR; }
 
-    // nice 6° (10°F) gridlines spanning both lines
+    // gridlines spanning both lines
     var lo = Infinity, hi = -Infinity, i;
     for (i = 0; i < N; i++) {
       if (ta[i] != null) { lo = Math.min(lo, ta[i]); hi = Math.max(hi, ta[i]); }
       if (tf[i] != null) { lo = Math.min(lo, tf[i]); hi = Math.max(hi, tf[i]); }
     }
     if (!isFinite(lo)) { lo = 0; hi = 10; }
-    var step = units === "imperial" ? 10 : 6;
-    var gMin = Math.floor((lo - step * 0.4) / step) * step;
-    var gMax = Math.ceil((hi + step * 0.4) / step) * step;
+    // gridlines every 5° (10°F), or 10° (20°F) for a very wide range; ends on the gridline just past the data (+1° of room)
+    var step = units === "imperial" ? 10 : 5;
+    if (hi - lo > step * 9) step *= 2;
+    var room = units === "imperial" ? 2 : 1;
+    var gMin = Math.floor((lo - room) / step) * step;
+    var gMax = Math.ceil((hi + room) / step) * step;
     if (gMax - gMin < step * 2) gMax = gMin + step * 2;
     function Y(v) { return PT + (1 - (v - gMin) / (gMax - gMin)) * plotH; }
 
