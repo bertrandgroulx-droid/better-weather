@@ -3751,12 +3751,12 @@
     var end = Math.min(h.time.length, i0 + CONFIG.hourlyFuture + 1), i;
     // "Raining now" is the observed current condition (the same code the summary's
     // headline shows), not the hourly amount/chance — so the two never disagree.
-    var nowCode = d.current.weather_code;
-    if (nowCode != null && nowCode >= 51) { // precipitating now — say when it lets up (→ flash)
-      var word = precipWordAt(h, i0, nowCode), stop = end;
+    var nowC = nowCode(d);
+    if (nowC != null && nowC >= 51) { // precipitating now — say when it lets up (→ flash)
+      var word = precipWordAt(h, i0, nowC), stop = end;
       for (i = i0 + 1; i < end; i++) if (!wet(i)) { stop = i; break; }
       // Say so if it changes over before it lets up: "Rain turning to snow, easing by 9 AM".
-      var turn = precipTurn(h, i0, stop, nowCode);
+      var turn = precipTurn(h, i0, stop, nowC);
       if (turn) word = (word === "Rain and snow" ? "Turning to " : word + " turning to ") + turn;
       return { text: word + (stop < end ? (turn ? ", easing by " : " easing by ") + hourWord(h.time[stop]) : (turn ? ", continuing" : " continuing")), rain: true, soon: true };
     }
@@ -3910,7 +3910,7 @@
 
   function renderSummary(loc, d, air) {
     var c = d.current, ti = todayIndex(d), dd = d.daily;
-    var w = wmo(c.weather_code);
+    var cCode = nowCode(d), w = wmo(cCode);
     var outlook = precipOutlook(d), chinook = chinookOutlook(d, loc);
     if (chinook) outlook = { text: '<span class="ck-ic" aria-hidden="true">🌬️</span> ' + chinookText(chinook, d), chinook: true }; // a chinook on the way takes the line
     // Optional air-quality line (tap opens the detail panel). Canada uses the
@@ -3952,7 +3952,7 @@
 
     els.summary.innerHTML =
       '<div class="sum-head">' +
-        '<div class="sum-hero"><span class="ico">' + condIcon(c.weather_code, c.is_day == null ? 1 : c.is_day) + '</span>' +
+        '<div class="sum-hero"><span class="ico">' + condIcon(cCode, c.is_day == null ? 1 : c.is_day) + '</span>' +
           '<span class="temp">' + Math.round(c.temperature_2m) + tU() + '</span></div>' +
         '<div class="sum-head-r">' +
           '<div class="cond">' + w[1] + '</div>' +
@@ -4043,6 +4043,18 @@
     if (i < 0) { var j = times.findIndex(function (x) { return x > iso; }); i = j < 0 ? times.length - 1 : j - 1; }
     return i;
   }
+  // "Now" counts as raining or snowing only when the strip's current hour has a measurable amount:
+  // the service's right-now reading can say snow while its own hourly forecast (and the radar) is dry.
+  // Then the current hour's dry condition stands in (cloudy if that hour has none of its own).
+  function nowCode(d) {
+    var c = d.current ? d.current.weather_code : null;
+    if (c == null || c < 51) return c;
+    var h = d.hourly; if (!h || !h.time || !h.precipitation) return c;
+    var i = hourIdx(h.time, placeNow(d)), p = i < 0 ? null : h.precipitation[i];
+    if (p == null || p >= (units === "imperial" ? 0.004 : 0.1)) return c;
+    var hc = h.weather_code ? h.weather_code[i] : null;
+    return hc != null && hc < 51 ? hc : 3;
+  }
   function renderHourly(d) {
     var h = d.hourly, now = placeNow(d);
     // Window: up to 48h of history and 72h into the future.
@@ -4068,7 +4080,7 @@
           '<div class="lbl' + (midnight && !isNow ? " day" : "") + '">' + label + '</div>' +
           // Now shows the current conditions, the same as the summary card (the hourly value is for
           // the top of the hour: at 8:55 after an 8:00 sunrise it would still say night)
-          '<div class="ic">' + (isNow && d.current.weather_code != null ? condIcon(d.current.weather_code, d.current.is_day == null ? h.is_day[i] : d.current.is_day, sp) : condIcon(h.weather_code[i], h.is_day[i], sp)) + '</div>' +
+          '<div class="ic">' + (isNow && d.current.weather_code != null ? condIcon(nowCode(d), d.current.is_day == null ? h.is_day[i] : d.current.is_day, sp) : condIcon(h.weather_code[i], h.is_day[i], sp)) + '</div>' +
           '<div class="big">' + Math.round(h.temperature_2m[i]) + '°</div>' +
           '<div class="sub">Feels ' + Math.round(h.apparent_temperature[i]) + '°</div>' +
           (amt > 0 ? pamtHtml(sp, false) : '') +

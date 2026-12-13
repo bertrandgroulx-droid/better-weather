@@ -669,12 +669,13 @@ async function run() {
   {
     const nctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, permissions: ["geolocation"], geolocation: { latitude: 51.05, longitude: -114.07 } });
     const npage = await nctx.newPage();
-    // nowCode = current condition; hoursWet = whether the coming hours read wet.
+    // nowCode = current condition; hoursWet = whether the coming hours read wet. A wet nowCode
+    // also wets the current hour: "now" is wet only when that hour has an amount.
     const nowRaining = (nowCode, hoursWet) => {
       const now = new Date(); now.setMinutes(0, 0, 0);
       const H = { time: [], temperature_2m: [], apparent_temperature: [], precipitation_probability: [], precipitation: [], weather_code: [], wind_speed_10m: [], is_day: [] };
       const start = new Date(now.getTime() - 48 * 3600e3);
-      for (let i = 0; i < 121; i++) { const t = new Date(start.getTime() + i * 3600e3); const off = Math.round((t - now) / 3600e3); const wet = hoursWet && off >= 0; H.time.push(fmt(t)); H.temperature_2m.push(9); H.apparent_temperature.push(7); H.precipitation_probability.push(wet ? 70 : 5); H.precipitation.push(wet ? 0.6 : 0); H.weather_code.push(wet ? 61 : 3); H.wind_speed_10m.push(12); H.is_day.push(1); }
+      for (let i = 0; i < 121; i++) { const t = new Date(start.getTime() + i * 3600e3); const off = Math.round((t - now) / 3600e3); const wet = (hoursWet && off >= 0) || (nowCode >= 51 && off === 0); H.time.push(fmt(t)); H.temperature_2m.push(9); H.apparent_temperature.push(7); H.precipitation_probability.push(wet ? 70 : 5); H.precipitation.push(wet ? 0.6 : 0); H.weather_code.push(wet ? 61 : 3); H.wind_speed_10m.push(12); H.is_day.push(1); }
       const D = { time: [], weather_code: [], temperature_2m_max: [], temperature_2m_min: [], precipitation_sum: [], precipitation_probability_max: [], wind_speed_10m_max: [], sunrise: [], sunset: [] };
       const sd = new Date(now.getTime() - 7 * 86400e3);
       for (let i = 0; i < 23; i++) { const d = new Date(sd.getTime() + i * 86400e3); D.time.push(fmtDate(d)); D.weather_code.push(3); D.temperature_2m_max.push(11); D.temperature_2m_min.push(3); D.precipitation_sum.push(0); D.precipitation_probability_max.push(5); D.wind_speed_10m_max.push(15); const sr = new Date(d); sr.setHours(7, 32); const ss = new Date(d); ss.setHours(19, 20); D.sunrise.push(fmt(sr)); D.sunset.push(fmt(ss)); }
@@ -1061,6 +1062,26 @@ async function run() {
     const nd = await bp.$$eval("#daily .cell", (cs) => cs.length);
     assert(nd === D.time.length - 1, `days neither model covers are dropped, got ${nd} of ${D.time.length}`);
     await bctx.close();
+  }
+
+  // 11i) "Now" is snowing only when the strip's current hour has an amount: the service's right-now
+  // reading can say snow while its hourly forecast is dry
+  for (const amt of [0, 0.5]) {
+    const f = buildForecast(), H = f.hourly, ni = H.time.indexOf(f.current.time.slice(0, 13) + ":00");
+    f.current.weather_code = 71;
+    for (let i = ni; i < ni + 4; i++) { H.precipitation[i] = amt; H.precipitation_probability[i] = 20; H.weather_code[i] = amt ? 71 : 3; }
+    const nctx = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ["geolocation"], geolocation: { latitude: 51.05, longitude: -114.07 } });
+    const np = await nctx.newPage();
+    await np.route(/geocoding-api\.open-meteo\.com\/v1\/reverse/, (r) => r.fulfill(json({ results: [{ name: "Calgary", admin1: "AB", country: "Canada", country_code: "CA", latitude: 51.05, longitude: -114.07 }] })));
+    await np.route(/api\.open-meteo\.com\/v1\/forecast/, (r) => r.fulfill(json(f)));
+    await np.route(/(archive-api|air-quality-api)\.open-meteo\.com/, (r) => r.fulfill(json({ daily: { time: [] }, current: { us_aqi: 20 } })));
+    await np.route(/(api\.rainviewer\.com|tilecache\.rainviewer\.com|api\.mapbox\.com|tile\.openstreetmap\.org|cdnjs\.cloudflare\.com)/, (r) => r.abort());
+    await np.goto(URL); await np.waitForSelector("#result:not(.hidden)", { timeout: 20000 });
+    const sum = await np.$eval("#summary", (e) => e.textContent), nowIc = await np.$eval("#hourly .cell.now .ic", (e) => e.innerHTML);
+    const nextIc = await np.$eval(`#hourly .cell[data-iso="${H.time[ni + 1]}"] .ic`, (e) => e.innerHTML);
+    if (amt) assert(/Light snow/.test(sum) && /Snow/.test(sum) && nowIc === nextIc, `a snowy current hour keeps "Light snow", got "${sum}"`);
+    else assert(!/snow/i.test(sum) && nowIc === nextIc, `a dry current hour isn't snowing now, got "${sum}"`);
+    await nctx.close();
   }
 
   // 11h) When the weather service fails, the last forecast kept for that place is shown with its age
