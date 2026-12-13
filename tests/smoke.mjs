@@ -1027,10 +1027,14 @@ async function run() {
     const f = buildForecast(), H = f.hourly, D = f.daily, C = f.current, M = ["ecmwf_ifs", "icon_seamless"];
     const split = (blk, fn) => { for (const k of Object.keys(blk)) { if (k === "time") continue; M.forEach((m, j) => { blk[k + "_" + m] = fn(k, blk[k], j); }); delete blk[k]; } };
     const ni = H.time.indexOf(C.time.slice(0, 13) + ":00"), N = H.time.length;
+    // tomorrow: one model has 0.1 mm an hour for 4 hours (0.4 mm), the other none, so each hour
+    // averages under the wet cutoff; the day's average total (0.2 mm) would pass it
+    const tmr = D.time[8], tmrI = H.time.map((t, i) => t.startsWith(tmr) ? i : -1).filter((i) => i >= 0);
+    tmrI.forEach((i) => { H.precipitation[i] = 0; });
     split(H, (k, v, j) => v.map((x, i) => i >= N - 5 ? null : j === 1 && i >= N - 10 ? null
       : k === "temperature_2m" ? x + (j ? 2 : -2) : k === "wind_direction_10m" ? (j ? 10 : 350)
-      : k === "precipitation" ? (i === ni + 2 ? (j ? 0 : 0.1) : x) : k === "weather_code" ? (i === ni + 2 ? (j ? 2 : 61) : x) : x));
-    split(D, (k, v, j) => v.map((x, i) => i === v.length - 1 ? null : x));
+      : k === "precipitation" ? (i === ni + 2 || (tmrI.includes(i) && +H.time[i].slice(11, 13) >= 7 && +H.time[i].slice(11, 13) <= 10) ? (j ? 0 : 0.1) : x) : k === "weather_code" ? (i === ni + 2 ? (j ? 2 : 61) : x) : x));
+    split(D, (k, v, j) => v.map((x, i) => i === v.length - 1 ? null : k === "precipitation_sum" && i === 8 ? (j ? 0 : 0.4) : x));
     split(C, (k, v) => v);
     let asked = "", allAsked = [];
     const bctx = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ["geolocation"], geolocation: { latitude: 51.05, longitude: -114.07 } });
@@ -1052,6 +1056,8 @@ async function run() {
     assert(nowCell === Math.round(buildForecast().hourly.temperature_2m[ni]) + "°", `temperature is the average of the two, got ${nowCell}`);
     const trace = await bp.$eval(`#hourly .cell[data-iso="${H.time[ni + 2]}"]`, (c) => c.textContent);
     assert(!/mm|cm/.test(trace), `a trace in one model alone stays dry, got "${trace}"`);
+    const tDay = await bp.$eval(`#daily .cell[data-day="${tmr}"]`, (c) => c.textContent);
+    assert(!/mm|cm/.test(tDay), `a day whose hours are all dry shows no amount, got "${tDay}"`);
     const nd = await bp.$$eval("#daily .cell", (cs) => cs.length);
     assert(nd === D.time.length - 1, `days neither model covers are dropped, got ${nd} of ${D.time.length}`);
     await bctx.close();

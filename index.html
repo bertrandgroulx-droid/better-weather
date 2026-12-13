@@ -1732,7 +1732,7 @@
       "&timezone=auto&past_days=" + CONFIG.pastDays + "&forecast_days=" + CONFIG.forecastDays +
       "&past_hours=" + CONFIG.hourlyPast + "&forecast_hours=" + CONFIG.hourlyFetchFuture + "&timeformat=unixtime" +
       (averagedHere(loc) ? "&models=" + FORECAST_MODELS.join(",") : "");
-    return fetchJsonRetry(url).then(blendModels).then(localTimes);
+    return fetchJsonRetry(url).then(blendModels).then(localTimes).then(dailyFromHours);
   }
   // Times come as exact moments (unix seconds) and are turned into the place's wall-clock time
   // here, with the phone's own time-zone rules — the same ones the Daylight and Moon panels and
@@ -1798,6 +1798,7 @@
         // under 0.1 mm the blend is dry: a trace in one model shows neither an icon nor an amount
         if (!wet && wetKey === "precipitation") ["precipitation", "rain", "showers", "snowfall"].forEach(function (k) { if (k in names) set(k, 0); });
       }
+      if (wetKey === "precipitation" && !one) d.blendedHours = true;
       Object.keys(block).forEach(function (k) { if (!(k in out) && !/_(ecmwf_ifs|icon_seamless)$/.test(k)) out[k] = block[k]; });
       return out;
     }
@@ -1824,6 +1825,26 @@
       if (d.daily.sunrise) d.daily.sunrise = d.daily.sunrise.map(wall);
       if (d.daily.sunset) d.daily.sunset = d.daily.sunset.map(wall);
     }
+    return d;
+  }
+
+  // with blended models, each day's rain and snow totals are the sum of its blended hours, so a
+  // day never shows an amount its hours don't (averaging the models' day totals could pass the
+  // wet cutoff while every hour stayed under it). Days the hours don't fully cover keep their totals.
+  function dailyFromHours(d) {
+    if (!d || !d.blendedHours || !d.daily || !d.daily.time || !d.hourly || !d.hourly.time) return d;
+    var H = d.hourly, D = d.daily, keys = [["precipitation", "precipitation_sum"], ["rain", "rain_sum"], ["showers", "showers_sum"], ["snowfall", "snowfall_sum"]];
+    var byDay = {};
+    H.time.forEach(function (t, i) { var k = String(t).slice(0, 10); (byDay[k] = byDay[k] || []).push(i); });
+    D.time.forEach(function (day, j) {
+      var idx = byDay[day]; if (!idx || idx.length < 23) return;   // 23–25 hours on a clock-change day
+      keys.forEach(function (k) {
+        if (!H[k[0]] || !D[k[1]]) return;
+        var sum = 0, any = false;
+        idx.forEach(function (i) { if (H[k[0]][i] != null) { sum += H[k[0]][i]; any = true; } });
+        if (any) D[k[1]][j] = Math.round(sum * 100) / 100;
+      });
+    });
     return d;
   }
 
