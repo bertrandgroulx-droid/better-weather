@@ -1793,9 +1793,9 @@
           else v = mean(vals);
           set(name, v == null ? null : /probability|humidity|is_day|direction/.test(name) ? Math.round(v) : Math.round(v * 100) / 100); // percentages stay whole
         });
-        var wet = (one ? out[wetKey] : out[wetKey][i]) >= 0.1;
+        var wet = (one ? out[wetKey] : out[wetKey][i]) >= (units === "imperial" ? 0.004 : 0.1); // 0.1 mm in either unit
         if (names.weather_code) set("weather_code", code(get("weather_code", i), wet));
-        // under 0.1 mm the blend is dry: a trace in one model shows neither an icon nor an amount
+        // under 0.1 mm (0.004 in) the blend is dry: a trace in one model shows neither an icon nor an amount
         if (!wet && wetKey === "precipitation") ["precipitation", "rain", "showers", "snowfall"].forEach(function (k) { if (k in names) set(k, 0); });
       }
       if (wetKey === "precipitation" && !one) d.blendedHours = true;
