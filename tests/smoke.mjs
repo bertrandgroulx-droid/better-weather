@@ -803,7 +803,16 @@ async function run() {
     assert((await wpage.$$eval("#windBody .wind-chart .wind-arrow", (e) => e.length)) > 0, "direction arrows drawn");
     assert(await wpage.$("#windBody .wind-chart .cc-now"), "now marker drawn");
     const bands = await wpage.$$eval("#windBody .cc-ylab", (e) => e.map((t) => t.textContent));
-    assert(["Light", "Mod", "Strong", "Severe"].every((b) => bands.includes(b)), `band labels present, got ${JSON.stringify(bands)}`);
+    assert(["Light (10)", "Mod (28)", "Strong (46)", "Severe (64)"].every((b) => bands.includes(b)), `band labels give where each starts, got ${JSON.stringify(bands)}`);
+    // an hour label reaching the frozen axis hides instead of showing half of itself
+    const under = await wpage.evaluate(async () => {
+      const sc = document.getElementById("windScroll"), labs = [...sc.querySelectorAll(".cc-xlab")], x0 = +labs[2].getAttribute("x");
+      const was = sc.scrollLeft; sc.scrollLeft = x0 - 20; await new Promise((r) => setTimeout(r, 120));
+      const res = [labs[2].classList.contains("under-axis"), labs[3].classList.contains("under-axis")];
+      sc.scrollLeft = was; await new Promise((r) => setTimeout(r, 600));
+      return res;
+    });
+    assert(under[0] && !under[1], `the hour label under the axis hides and the next stays, got ${JSON.stringify(under)}`);
     // dipstick: the centre line is fixed and the chart scrolls; the centred card reads the hour under it
     const rd0 = await wpage.$eval("#windRead", (e) => e.textContent);
     assert(/now/.test(rd0), `readout starts at now, got "${rd0}"`);
@@ -856,14 +865,14 @@ async function run() {
     assert(!(await wpage.$eval("#condBackdrop", (e) => e.classList.contains("hidden"))) && await wpage.$("#condBody .cond-plot.both"), "Both opens the stacked charts");
     assert((await hourOf("#crTime")) === condAt, "Both keeps the hour");
     const titles = await wpage.$$eval("#condBody .cc-title", (e) => e.map((t) => t.textContent));
-    assert(titles.length === 2 && /Temperature/.test(titles[0]) && /°C/.test(titles[0]) && titles[1] === "Wind", `each chart is titled, got ${JSON.stringify(titles)}`);
+    assert(titles.length === 2 && /Temperature/.test(titles[0]) && /°C/.test(titles[0]) && titles[1] === "Wind km/h", `each chart is titled, got ${JSON.stringify(titles)}`);
     assert(await wpage.$("#condBody .wind-chart .wind-line") && await wpage.$("#condBody .wind-chart .wind-gustline"), "Both draws wind and gust");
     // the two charts share the height equally, sized so the panel fits the screen
     const hs = await wpage.$$eval("#condBody .cond-svg", (e) => e.map((s) => +s.getAttribute("height")));
     assert(hs.length === 2 && hs[0] - 38 === hs[1] - 30 && hs[1] - 30 >= 100 && hs[1] - 30 <= 190, `charts are balanced, got ${JSON.stringify(hs)}`);
     assert(await wpage.$eval("#condBackdrop .modal", (m) => m.scrollHeight <= m.clientHeight + 1), "Both fits the screen (844 px tall)");
     const bl = await wpage.$$eval("#condBody .cc-ylab", (e) => e.map((t) => t.textContent));
-    assert(["Light", "Mod", "Strong", "Severe"].every((b) => bl.includes(b)) && bl.some((b) => /°$/.test(b)), "each chart keeps its own axis");
+    assert(["Light (10)", "Mod (28)", "Strong (46)", "Severe (64)"].every((b) => bl.includes(b)) && bl.some((b) => /°$/.test(b)), "each chart keeps its own axis");
     // the fixture runs 14°–22°: 5° gridlines, ending on the first line at least 1° past the data
     const tl = bl.filter((b) => /°$/.test(b));
     assert(JSON.stringify(tl) === JSON.stringify(["10°", "15°", "20°", "25°"]), `temperature axis is 10°–25° in 5° steps, got ${JSON.stringify(tl)}`);

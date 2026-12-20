@@ -656,6 +656,9 @@
   /* Feels Like shares Actual's colour but is dashed to tell them apart */
   .cond-svg .cc-feels { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-dasharray: 5 3.5; stroke-linejoin: round; stroke-linecap: round; }
   .cond-svg .cc-xlab { fill: var(--muted); font-size: 10.5px; font-family: inherit; }
+  /* an hour label or icon reaching the frozen axis on the left hides rather than showing half of itself */
+  .cond-svg .cc-xlab, .cc-ico { transition: opacity 0.15s; }
+  .cond-svg .cc-xlab.under-axis, .cc-ico.under-axis { opacity: 0; }
   /* fixed centre cursor: the bar stays put while you swipe the chart under it */
   .cond-cursor { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
   .cond-cursor .cc-cline { position: absolute; left: 50%; width: 1.4px; transform: translateX(-50%); background: var(--text); opacity: 0.85; }
@@ -689,7 +692,7 @@
   /* frozen temperature axis on the left: solid near the edge, fading so the line slides under it cleanly */
   .cond-yaxis { position: absolute; left: 0; top: 0; width: 42px; pointer-events: none; z-index: 2;
     background: linear-gradient(90deg, #0e2440 0, #0e2440 30px, rgba(14,36,64,0) 42px); }
-  .cc-ylab { position: absolute; left: 2px; transform: translateY(-50%); font-size: 10.5px; color: var(--muted);
+  .cc-ylab { position: absolute; left: 2px; transform: translateY(-50%); font-size: 10.5px; color: var(--muted); white-space: nowrap;
     font-variant-numeric: tabular-nums; }
   .cc-plab { position: absolute; left: 2px; transform: translateY(-50%); font-size: 10px; font-weight: 400; color: #9fc0e0; }
   /* precip band: clean bars (height = amount, tint = chance) */
@@ -3106,6 +3109,12 @@
   // Light/Mod/Strong/Severe bands) slides under it across every fetched hour — 2 days back
   // to 16 days ahead. A day picker jumps between days; the centred card above reads out
   // the hour under the line.
+  // hour labels and icons under the frozen axis (42 px, solid to 30) hide instead of being half covered
+  function hideUnderAxis(sc) {
+    var sl = sc.scrollLeft;
+    sc.querySelectorAll(".cc-xlab").forEach(function (t) { t.classList.toggle("under-axis", +t.getAttribute("x") - sl < 48); });
+    sc.querySelectorAll(".cc-ico").forEach(function (t) { t.classList.toggle("under-axis", parseFloat(t.style.left) - sl < 52); });
+  }
   var windState = null;
   function buildWindChart(d, tz) {
     var h = d && d.hourly;
@@ -3130,7 +3139,7 @@
     var grid = "", ylabs = "";
     for (i = 0; i < lvl.length; i++) {
       grid += '<line class="cc-grid" x1="0" y1="' + Y(lvl[i]).toFixed(1) + '" x2="' + totalW + '" y2="' + Y(lvl[i]).toFixed(1) + '"/>';
-      ylabs += '<div class="cc-ylab" style="top:' + Y(lvl[i]).toFixed(1) + 'px">' + names[i] + '</div>';
+      ylabs += '<div class="cc-ylab" style="top:' + Y(lvl[i]).toFixed(1) + 'px">' + names[i] + ' (' + Math.round(lvl[i]) + ')</div>';
     }
     var dayLines = "", xlabs = "", arrows = "", prevDay = null, wPts = "", gPts = "", haveG = false;
     for (i = 0; i < N; i++) {
@@ -3230,6 +3239,7 @@
     }
     function scheduleSettle() { clearTimeout(settleTimer); settleTimer = setTimeout(doSettle, 150); }
     sc.addEventListener("scroll", function () {
+      hideUnderAxis(sc);
       if (!raf) raf = requestAnimationFrame(function () { raf = null; windUpdateCenter(); });
       scheduleSettle();
     });
@@ -3362,7 +3372,7 @@
       var wGrid = "", wPts = "", gPts = "", wArr = "", wDays = "", wPrev = null;
       for (i = 0; i < wl.length; i++) {
         wGrid += '<line class="cc-grid" x1="0" y1="' + YW(wl[i]).toFixed(1) + '" x2="' + totalW + '" y2="' + YW(wl[i]).toFixed(1) + '"/>';
-        wLabs += '<div class="cc-ylab" style="top:' + (wTop + YW(wl[i])).toFixed(1) + 'px">' + wn[i] + '</div>';
+        wLabs += '<div class="cc-ylab" style="top:' + (wTop + YW(wl[i])).toFixed(1) + 'px">' + wn[i] + ' (' + Math.round(wl[i]) + ')</div>';
       }
       for (i = 0; i < N; i++) {
         var whr = +t[i].slice(11, 13), wday = t[i].slice(0, 10);
@@ -3380,7 +3390,7 @@
       wOver = '<div class="cc-title" style="top:0">Temperature <em>' + tU() + '</em></div>' +
         '<div class="cond-legend in" style="top:' + tEnd + 'px;height:' + LEG_H + 'px"><span><i class="lg-actual"></i> Actual</span><span><i class="lg-feels"></i> Feels Like</span></div>' +
         '<div class="cc-sep" style="top:' + (tEnd + LEG_H + SEP / 2) + 'px"></div>' +
-        '<div class="cc-title" style="top:' + (tEnd + LEG_H + SEP) + 'px">Wind</div>';
+        '<div class="cc-title" style="top:' + (tEnd + LEG_H + SEP) + 'px">Wind <em>' + wU() + '</em></div>';
     }
 
     // day tabulator
@@ -3611,6 +3621,7 @@
       sc.scrollTo({ left: target, behavior: "smooth" });
     }
     sc.addEventListener("scroll", function () {
+      hideUnderAxis(sc);
       if (!raf) raf = requestAnimationFrame(function () { raf = null; updateCenter(); });
       scheduleSettle();
     });
