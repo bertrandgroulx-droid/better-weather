@@ -568,7 +568,7 @@ async function run() {
     const rpage = await rctx.newPage();
     await rpage.clock.install();
     let temp = 5, hits = 0;
-    const fc = (t) => { const f = buildForecast(); f.current.temperature_2m = t; return f; };
+    const fc = (t) => { const f = buildForecast(); f.current.temperature_2m = t; f.hourly.temperature_2m = f.hourly.temperature_2m.map(() => t); return f; }; // the headline reads the Now hour
     await rpage.route(/geocoding-api\.open-meteo\.com\/v1\/reverse/, (r) => r.fulfill(json({ results: [{ name: "Calgary", admin1: "Alberta", country: "Canada", country_code: "CA", latitude: 51.05, longitude: -114.07 }] })));
     await rpage.route(/api\.open-meteo\.com\/v1\/forecast/, (r) => { hits++; r.fulfill(json(fc(temp))); });
     await rpage.route(/archive-api\.open-meteo\.com/, (r) => r.fulfill(json({ daily: { time: [] } })));
@@ -1064,6 +1064,11 @@ async function run() {
     assert(cells.length > 0, "hourly strip renders from blended data");
     const nowCell = await bp.$eval("#hourly .cell.now .big", (e) => e.textContent);
     assert(nowCell === Math.round(buildForecast().hourly.temperature_2m[ni]) + "°", `temperature is the average of the two, got ${nowCell}`);
+    // the headline is the Now hour, and today's high the warmest averaged hour (fixture: 22°)
+    const head = await bp.$eval("#summary .temp", (e) => e.textContent);
+    assert(head === nowCell.replace("°", "°C"), `the headline matches the Now hour, got "${head}" vs "${nowCell}"`);
+    const todayHi = await bp.$eval("#daily .cell.today .big", (e) => e.textContent);
+    assert(todayHi === "22°", `today's high is the warmest hour on the strip, got ${todayHi}`);
     const trace = await bp.$eval(`#hourly .cell[data-iso="${H.time[ni + 2]}"]`, (c) => c.textContent);
     assert(!/mm|cm/.test(trace), `a trace in one model alone stays dry, got "${trace}"`);
     const tDay = await bp.$eval(`#daily .cell[data-day="${tmr}"]`, (c) => c.textContent);

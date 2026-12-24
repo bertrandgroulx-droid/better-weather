@@ -1100,7 +1100,6 @@
         <li><span class="i">🔓</span><span><b>Free &amp; private.</b> <span class="d">No account, no tracking, no ads.</span></span></li>
         <li><span class="i">📲</span><span><b>Add to your home screen.</b> <span class="d">Opens like an app and works offline from the last forecast.<br><button type="button" class="ih-btn" id="installHow">📲 How to add it</button></span></span></li>
         <li class="about-sep">How the forecast works</li>
-        <li><span class="i">🌡️</span><span><b>Now vs. the hourly forecast.</b> <span class="d">The big temperature is right now; the Now column is the top of the hour, so they can differ slightly.</span></span></li>
         <li><span class="i">🕑</span><span><b>Local time.</b> <span class="d">All times are the place’s local time.</span></span></li>
         <li><span class="i">💾</span><span><b>When the forecast can’t load.</b> <span class="d">The last forecast is shown, marked with its time, until it can update.</span></span></li>
         <li><span class="i">🧮</span><span><b>Two models, averaged.</b> <span class="d">In Canada and the northern US, the forecast averages the European and German models, which proved more accurate. Elsewhere, the best local model.</span></span></li>
@@ -1841,6 +1840,13 @@
     H.time.forEach(function (t, i) { var k = String(t).slice(0, 10); (byDay[k] = byDay[k] || []).push(i); });
     D.time.forEach(function (day, j) {
       var idx = byDay[day]; if (!idx || idx.length < 23) return;   // 23–25 hours on a clock-change day
+      // the day's high and low are its warmest and coldest averaged hours, as the strip shows them
+      // (averaging each model's own high can land above every hour when the models peak apart)
+      if (H.temperature_2m && D.temperature_2m_max) {
+        var hi = -Infinity, lo = Infinity;
+        idx.forEach(function (i) { var v = H.temperature_2m[i]; if (v != null) { hi = Math.max(hi, v); lo = Math.min(lo, v); } });
+        if (isFinite(hi)) { D.temperature_2m_max[j] = hi; if (D.temperature_2m_min) D.temperature_2m_min[j] = lo; }
+      }
       keys.forEach(function (k) {
         if (!H[k[0]] || !D[k[1]]) return;
         var sum = 0, any = false;
@@ -3919,6 +3925,14 @@
       "Open-Meteo Air Quality · CAMS / NASA GEOS model");
   }
 
+  // The headline temperature and feels-like are the strip's Now hour, so the two always agree
+  // (the service's right-now reading could differ by several degrees when the models disagreed)
+  function nowValue(d, key) {
+    var c = d.current || {}, h = d.hourly;
+    if (!h || !h.time || !h[key]) return c[key];
+    var i = hourIdx(h.time, placeNow(d));
+    return i < 0 || h[key][i] == null ? c[key] : h[key][i];
+  }
   function renderSummary(loc, d, air) {
     var c = d.current, ti = todayIndex(d), dd = d.daily;
     var cCode = nowCode(d), w = wmo(cCode);
@@ -3964,10 +3978,10 @@
     els.summary.innerHTML =
       '<div class="sum-head">' +
         '<div class="sum-hero"><span class="ico">' + condIcon(cCode, c.is_day == null ? 1 : c.is_day) + '</span>' +
-          '<span class="temp">' + Math.round(c.temperature_2m) + tU() + '</span></div>' +
+          '<span class="temp">' + Math.round(nowValue(d, "temperature_2m")) + tU() + '</span></div>' +
         '<div class="sum-head-r">' +
           '<div class="cond">' + w[1] + '</div>' +
-          '<div class="feels"><span class="k">Feels</span> ' + Math.round(c.apparent_temperature) + tU() + '</div>' +
+          '<div class="feels"><span class="k">Feels</span> ' + Math.round(nowValue(d, "apparent_temperature")) + tU() + '</div>' +
         '</div>' +
       '</div>' +
       (outlook ? '<div class="fcast ' + (outlook.chinook ? "chinook" : outlook.rain ? "rain" : "dry") + (outlook.soon ? " soon" : "") + '">' + outlook.text + '</div>' : '') +
