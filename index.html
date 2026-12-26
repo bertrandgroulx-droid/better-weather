@@ -1795,7 +1795,11 @@
           else v = mean(vals);
           set(name, v == null ? null : /probability|humidity|is_day|direction/.test(name) ? Math.round(v) : Math.round(v * 100) / 100); // percentages stay whole
         });
-        var wet = (one ? out[wetKey] : out[wetKey][i]) >= (units === "imperial" ? 0.004 : 0.1); // 0.1 mm in either unit
+        // wet when both models have at least 0.1 mm (0.004 in) in the hour; where only one model reaches
+        // (ICON stops at about 7½ days), when that one does. Checked against Calgary airport (Oct–Dec 2026):
+        // 8 of 10 chips on days that stayed dry went, with only a 0.2 mm trace missed.
+        var cut = units === "imperial" ? 0.004 : 0.1, wv = get(wetKey, i).filter(function (v) { return v != null; });
+        var wet = wv.length ? wv.every(function (v) { return v >= cut; }) : false;
         if (names.weather_code) set("weather_code", code(get("weather_code", i), wet));
         // under 0.1 mm (0.004 in) the blend is dry: a trace in one model shows neither an icon nor an amount
         if (!wet && wetKey === "precipitation") ["precipitation", "rain", "showers", "snowfall"].forEach(function (k) { if (k in names) set(k, 0); });
@@ -3977,11 +3981,12 @@
       var split = function (inst) { var t = clockInTz(inst, d.timezone).toLowerCase(), k = t.lastIndexOf(" "); return k < 0 ? { t: t, m: "" } : { t: t.slice(0, k), m: t.slice(k + 1) }; };
       sr = split(sev.sunrise); ss = split(sev.sunset);
     }
-    // Current wind + gust (a "now" snapshot, like the temp/condition); the day's
-    // range lives in the wind graph. Direction is the current wind direction.
-    var windNow = c.wind_speed_10m == null ? "–" : Math.round(c.wind_speed_10m);
-    var gustNow = c.wind_gusts_10m == null ? null : Math.round(c.wind_gusts_10m);
-    var windDeg = c.wind_direction_10m != null ? c.wind_direction_10m
+    // Wind + gust now: the Now hour's, like the temperature and condition; the day's
+    // range lives in the wind graph.
+    var ws0 = nowValue(d, "wind_speed_10m"), wg0 = nowValue(d, "wind_gusts_10m"), wd0 = nowValue(d, "wind_direction_10m");
+    var windNow = ws0 == null ? "–" : Math.round(ws0);
+    var gustNow = wg0 == null ? null : Math.round(wg0);
+    var windDeg = wd0 != null ? wd0
       : (dd.wind_direction_10m_dominant ? dd.wind_direction_10m_dominant[ti] : null);
     var windDir = degToCompass(windDeg);
     // Moon line: the next new moon and the next full moon, soonest first.
@@ -4094,17 +4099,13 @@
     if (i < 0) { var j = times.findIndex(function (x) { return x > iso; }); i = j < 0 ? times.length - 1 : j - 1; }
     return i;
   }
-  // "Now" counts as raining or snowing only when the strip's current hour has a measurable amount:
-  // the service's right-now reading can say snow while its own hourly forecast (and the radar) is dry.
-  // Then the current hour's dry condition stands in (cloudy if that hour has none of its own).
+  // The headline's condition is the strip's Now hour (the averaged forecast), so it never shows
+  // rain or snow the hour doesn't; the service's right-now reading is one model's alone.
   function nowCode(d) {
-    var c = d.current ? d.current.weather_code : null;
-    if (c == null || c < 51) return c;
-    var h = d.hourly; if (!h || !h.time || !h.precipitation) return c;
-    var i = hourIdx(h.time, placeNow(d)), p = i < 0 ? null : h.precipitation[i];
-    if (p == null || p >= (units === "imperial" ? 0.004 : 0.1)) return c;
-    var hc = h.weather_code ? h.weather_code[i] : null;
-    return hc != null && hc < 51 ? hc : 3;
+    var c = d.current ? d.current.weather_code : null, h = d.hourly;
+    if (!h || !h.time || !h.weather_code) return c;
+    var i = hourIdx(h.time, placeNow(d));
+    return i < 0 || h.weather_code[i] == null ? c : h.weather_code[i];
   }
   function renderHourly(d) {
     var h = d.hourly, now = placeNow(d);

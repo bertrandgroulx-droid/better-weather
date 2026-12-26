@@ -675,12 +675,12 @@ async function run() {
     const nctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, permissions: ["geolocation"], geolocation: { latitude: 51.05, longitude: -114.07 } });
     const npage = await nctx.newPage();
     // nowCode = current condition; hoursWet = whether the coming hours read wet. A wet nowCode
-    // also wets the current hour: "now" is wet only when that hour has an amount.
+    // also wets the current hour and a dry one dries it: "now" is the current hour's condition.
     const nowRaining = (nowCode, hoursWet) => {
       const now = new Date(); now.setMinutes(0, 0, 0);
       const H = { time: [], temperature_2m: [], apparent_temperature: [], precipitation_probability: [], precipitation: [], weather_code: [], wind_speed_10m: [], is_day: [] };
       const start = new Date(now.getTime() - 48 * 3600e3);
-      for (let i = 0; i < 121; i++) { const t = new Date(start.getTime() + i * 3600e3); const off = Math.round((t - now) / 3600e3); const wet = (hoursWet && off >= 0) || (nowCode >= 51 && off === 0); H.time.push(fmt(t)); H.temperature_2m.push(9); H.apparent_temperature.push(7); H.precipitation_probability.push(wet ? 70 : 5); H.precipitation.push(wet ? 0.6 : 0); H.weather_code.push(wet ? 61 : 3); H.wind_speed_10m.push(12); H.is_day.push(1); }
+      for (let i = 0; i < 121; i++) { const t = new Date(start.getTime() + i * 3600e3); const off = Math.round((t - now) / 3600e3); const wet = (hoursWet && off >= (nowCode >= 51 ? 0 : 1)) || (nowCode >= 51 && off === 0); H.time.push(fmt(t)); H.temperature_2m.push(9); H.apparent_temperature.push(7); H.precipitation_probability.push(wet ? 70 : 5); H.precipitation.push(wet ? 0.6 : 0); H.weather_code.push(wet ? 61 : 3); H.wind_speed_10m.push(12); H.is_day.push(1); }
       const D = { time: [], weather_code: [], temperature_2m_max: [], temperature_2m_min: [], precipitation_sum: [], precipitation_probability_max: [], wind_speed_10m_max: [], sunrise: [], sunset: [] };
       const sd = new Date(now.getTime() - 7 * 86400e3);
       for (let i = 0; i < 23; i++) { const d = new Date(sd.getTime() + i * 86400e3); D.time.push(fmtDate(d)); D.weather_code.push(3); D.temperature_2m_max.push(11); D.temperature_2m_min.push(3); D.precipitation_sum.push(0); D.precipitation_probability_max.push(5); D.wind_speed_10m_max.push(15); const sr = new Date(d); sr.setHours(7, 32); const ss = new Date(d); ss.setHours(19, 20); D.sunrise.push(fmt(sr)); D.sunset.push(fmt(ss)); }
@@ -1058,7 +1058,7 @@ async function run() {
     tmrI.forEach((i) => { H.precipitation[i] = 0; });
     split(H, (k, v, j) => v.map((x, i) => i >= N - 5 ? null : j === 1 && i >= N - 10 ? null
       : k === "temperature_2m" ? x + (j ? 2 : -2) : k === "wind_direction_10m" ? (j ? 10 : 350)
-      : k === "precipitation" ? (i === ni + 2 || (tmrI.includes(i) && +H.time[i].slice(11, 13) >= 7 && +H.time[i].slice(11, 13) <= 10) ? (j ? 0 : 0.1) : x) : k === "weather_code" ? (i === ni + 2 ? (j ? 2 : 61) : x) : x));
+      : k === "precipitation" ? (i === ni + 3 ? (j ? 0 : 0.3) : i === ni + 2 || (tmrI.includes(i) && +H.time[i].slice(11, 13) >= 7 && +H.time[i].slice(11, 13) <= 10) ? (j ? 0 : 0.1) : x) : k === "weather_code" ? (i === ni + 2 ? (j ? 2 : 61) : x) : x));
     split(D, (k, v, j) => v.map((x, i) => i === v.length - 1 ? null : k === "precipitation_sum" && i === 8 ? (j ? 0 : 0.4) : x));
     split(C, (k, v) => v);
     let asked = "", allAsked = [];
@@ -1082,10 +1082,16 @@ async function run() {
     // the headline is the Now hour, and today's high the warmest averaged hour (fixture: 22°)
     const head = await bp.$eval("#summary .temp", (e) => e.textContent);
     assert(head === nowCell.replace("°", "°C"), `the headline matches the Now hour, got "${head}" vs "${nowCell}"`);
+    const wl = await bp.$eval("#summary .wind-line", (e) => e.textContent);
+    const wNow = Math.round(buildForecast().hourly.wind_speed_10m[ni]);
+    assert(new RegExp("\\b" + wNow + " km/h").test(wl) && !/\b18 km\/h/.test(wl), `the headline wind is the Now hour's (${wNow}), not the right-now reading (18), got "${wl}"`);
     const todayHi = await bp.$eval("#daily .cell.today .big", (e) => e.textContent);
     assert(todayHi === "22°", `today's high is the warmest hour on the strip, got ${todayHi}`);
     const trace = await bp.$eval(`#hourly .cell[data-iso="${H.time[ni + 2]}"]`, (c) => c.textContent);
     assert(!/mm|cm/.test(trace), `a trace in one model alone stays dry, got "${trace}"`);
+    // 0.3 mm in one model and none in the other averages over 0.1 mm, but the models don't agree: dry
+    const one = await bp.$eval(`#hourly .cell[data-iso="${H.time[ni + 3]}"]`, (c) => c.textContent);
+    assert(!/mm|cm/.test(one), `an hour only one model has precipitation in stays dry, got "${one}"`);
     const tDay = await bp.$eval(`#daily .cell[data-day="${tmr}"]`, (c) => c.textContent);
     assert(!/mm|cm/.test(tDay), `a day whose hours are all dry shows no amount, got "${tDay}"`);
     const nd = await bp.$$eval("#daily .cell", (cs) => cs.length);
