@@ -5,6 +5,7 @@ import { chromium } from "playwright";
 import assert from "node:assert";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
+import fs from "node:fs";
 
 const URL = pathToFileURL(path.resolve("index.html")).href;
 
@@ -14,6 +15,10 @@ function fmtDate(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-"
 
 // Minimal but shape-correct Open-Meteo forecast (48h past + now + 72h future,
 // 7 past days + 16 forecast days).
+// the app's own sun calculation, to check what it shows against (read from index.html)
+const APP_SRC = fs.readFileSync(path.resolve("index.html"), "utf8");
+const SOLAR_SRC = APP_SRC.slice(APP_SRC.indexOf("  function sunPosition"), APP_SRC.indexOf("  // Local wall-clock hour"));
+
 function buildForecast(tz) {
   const now = new Date(); now.setMinutes(0, 0, 0);
   const H = { time: [], temperature_2m: [], apparent_temperature: [], precipitation_probability: [], precipitation: [], weather_code: [], wind_speed_10m: [], wind_gusts_10m: [], wind_direction_10m: [], is_day: [] };
@@ -949,7 +954,17 @@ async function run() {
     await tpage.goto(URL); await tpage.waitForSelector("#result:not(.hidden)", { timeout: 20000 });
     assert(/timeformat=unixtime/.test(asked), "the forecast is asked for as exact moments");
     const sumTxt = await tpage.$eval("#summary", (e) => e.textContent);
-    assert(/7:29\s*am/i.test(sumTxt) && /5:10\s*pm/i.test(sumTxt), `sunrise/sunset in the phone's rules (7:29 am, 5:10 pm), got "${sumTxt.replace(/\s+/g, " ").slice(0, 160)}"`);
+    // the card's sun times are computed on the device (NOAA), shown in the phone's rules for Regina (UTC−6)
+    const want2 = await tpage.evaluate((src) => {
+      const RAD = Math.PI / 180, mnorm = (x) => ((x % 360) + 360) % 360;
+      const azimuthOf = (H, dec, lat) => { const h = H * RAD, la = lat * RAD, de = dec * RAD; return mnorm(Math.atan2(Math.sin(h), Math.cos(h) * Math.sin(la) - Math.tan(de) * Math.cos(la)) / RAD + 180); };
+      const fn = new Function("RAD", "mnorm", "azimuthOf", src + "; return solarEvents;")(RAD, mnorm, azimuthOf);
+      const p = {}; new Intl.DateTimeFormat("en-US", { timeZone: "America/Regina", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).forEach((x) => { p[x.type] = x.value; });
+      const ev = fn(50.45, -104.61, new Date(`${p.year}-${p.month}-${p.day}T12:00:00Z`));
+      const fmt = (d) => new Date(Math.round(d.getTime() / 60000) * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: "America/Regina" }).toLowerCase();
+      return [fmt(ev.sunrise), fmt(ev.sunset)];
+    }, SOLAR_SRC);
+    assert(sumTxt.toLowerCase().includes(want2[0]) && sumTxt.toLowerCase().includes(want2[1]), `sunrise/sunset in the phone's rules (${want2.join(", ")}), got "${sumTxt.replace(/\s+/g, " ").slice(0, 160)}"`);
     const nowIso = await tpage.$eval("#hourly .cell.now", (c) => c.dataset.iso);
     // Now is the hour on the clock there, even though the data's "current" time is 50 minutes old
     const want = await tpage.evaluate(() => { const p = {}; new Intl.DateTimeFormat("en-US", { timeZone: "America/Regina", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit" }).formatToParts(new Date()).forEach((x) => { p[x.type] = x.value; }); return p.year + "-" + p.month + "-" + p.day + "T" + p.hour + ":00"; });
