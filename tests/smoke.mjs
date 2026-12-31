@@ -1049,7 +1049,7 @@ async function run() {
   // wind directions averaged as directions, a trace in one model stays dry, and hours/days
   // past both models' reach are dropped
   {
-    const f = buildForecast(), H = f.hourly, D = f.daily, C = f.current, M = ["ecmwf_ifs", "icon_seamless"];
+    const f = buildForecast(), H = f.hourly, D = f.daily, C = f.current, M = ["ecmwf_ifs", "icon_seamless", "gfs_seamless"];
     const split = (blk, fn) => { for (const k of Object.keys(blk)) { if (k === "time") continue; M.forEach((m, j) => { blk[k + "_" + m] = fn(k, blk[k], j); }); delete blk[k]; } };
     const ni = H.time.indexOf(C.time.slice(0, 13) + ":00"), N = H.time.length;
     // tomorrow: one model has 0.1 mm an hour for 4 hours (0.4 mm), the other none, so each hour
@@ -1058,7 +1058,7 @@ async function run() {
     tmrI.forEach((i) => { H.precipitation[i] = 0; });
     split(H, (k, v, j) => v.map((x, i) => i >= N - 5 ? null : j === 1 && i >= N - 10 ? null
       : k === "temperature_2m" ? x + (j ? 2 : -2) : k === "wind_direction_10m" ? (j ? 10 : 350)
-      : k === "precipitation" ? (i === ni + 3 ? (j ? 0 : 0.3) : i === ni + 2 || (tmrI.includes(i) && +H.time[i].slice(11, 13) >= 7 && +H.time[i].slice(11, 13) <= 10) ? (j ? 0 : 0.1) : x) : k === "weather_code" ? (i === ni + 2 ? (j ? 2 : 61) : x) : x));
+      : k === "precipitation" ? (i === ni + 4 ? [0.4, 0, 0.2][j] : i === ni + 5 ? [0.3, 0.3, 0.6][j] : i === ni + 3 ? (j ? 0 : 0.3) : i === ni + 2 || (tmrI.includes(i) && +H.time[i].slice(11, 13) >= 7 && +H.time[i].slice(11, 13) <= 10) ? (j ? 0 : 0.1) : x) : k === "weather_code" ? (i === ni + 2 ? (j ? 2 : 61) : x) : x));
     split(D, (k, v, j) => v.map((x, i) => i === v.length - 1 ? null : k === "precipitation_sum" && i === 8 ? (j ? 0 : 0.4) : x));
     split(C, (k, v) => v);
     let asked = "", allAsked = [];
@@ -1069,7 +1069,7 @@ async function run() {
     await bp.route(/(archive-api|air-quality-api)\.open-meteo\.com/, (r) => r.fulfill(json({ daily: { time: [] }, current: { us_aqi: 20 } })));
     await bp.route(/(api\.rainviewer\.com|tilecache\.rainviewer\.com|api\.mapbox\.com|tile\.openstreetmap\.org|cdnjs\.cloudflare\.com)/, (r) => r.abort());
     await bp.goto(URL); await bp.waitForSelector("#result:not(.hidden)", { timeout: 20000 });
-    assert(/models=ecmwf_ifs,icon_seamless/.test(asked), `asks for both models, got ${asked}`);
+    assert(/models=ecmwf_ifs,icon_seamless,gfs_seamless/.test(asked), `asks for the three models, got ${asked}`);
     // outside Canada and the northern US, the service's default (no models named)
     await bp.goto(URL.split("?")[0] + "?lat=51.51&lon=-0.13&name=London"); await bp.waitForTimeout(1500);
     const lon = allAsked.filter((u) => /latitude=51\.51/.test(u));
@@ -1092,6 +1092,11 @@ async function run() {
     // 0.3 mm in one model and none in the other averages over 0.1 mm, but the models don't agree: dry
     const one = await bp.$eval(`#hourly .cell[data-iso="${H.time[ni + 3]}"]`, (c) => c.textContent);
     assert(!/mm|cm/.test(one), `an hour only one model has precipitation in stays dry, got "${one}"`);
+    // the US model votes: European + US wet, German dry → wet, the average of the two (0.3 mm)
+    const two = await bp.$eval(`#hourly .cell[data-iso="${H.time[ni + 4]}"]`, (c) => c.textContent);
+    assert(/0\.3\s*mm/.test(two), `two of three models wet shows their average (0.3 mm), got "${two}"`);
+    const three = await bp.$eval(`#hourly .cell[data-iso="${H.time[ni + 5]}"]`, (c) => c.textContent);
+    assert(/0\.4\s*mm/.test(three), `all three wet shows the average of the three (0.4 mm), got "${three}"`);
     const tDay = await bp.$eval(`#daily .cell[data-day="${tmr}"]`, (c) => c.textContent);
     assert(!/mm|cm/.test(tDay), `a day whose hours are all dry shows no amount, got "${tDay}"`);
     const nd = await bp.$$eval("#daily .cell", (cs) => cs.length);

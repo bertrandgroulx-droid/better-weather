@@ -1102,13 +1102,13 @@
         <li class="about-sep">How the forecast works</li>
         <li><span class="i">🕑</span><span><b>Local time.</b> <span class="d">All times are the place’s local time.</span></span></li>
         <li><span class="i">💾</span><span><b>When the forecast can’t load.</b> <span class="d">The last forecast is shown, marked with its time, until it can update.</span></span></li>
-        <li><span class="i">🧮</span><span><b>Two models, averaged.</b> <span class="d">In Canada and the northern US, the forecast averages the European and German models, which proved more accurate. Elsewhere, the best local model.</span></span></li>
+        <li><span class="i">🧮</span><span><b>Two models, averaged.</b> <span class="d">In Canada and the northern US, the forecast averages the European and German models, which proved more accurate; for rain and snow, the US model casts a third vote. Elsewhere, the best local model.</span></span></li>
         <li><span class="i">🕰️</span><span><b>History.</b> <span class="d">Past days use what was actually observed, once available.</span></span></li>
         <li><span class="i">📐</span><span><b>An area, not a pinpoint.</b> <span class="d">Each forecast covers about <span class="u-cell">1–3 km</span>, not one address. The yellow circle on the Map shows it.</span></span></li>
       </ul>
       <div class="about-foot">
         <div class="about-src"><b>Data sources</b><br>
-          Weather, air quality &amp; place names from <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>; the forecast averages two models, ECMWF (European) and ICON (German DWD), with ECMWF ERA5 reanalysis for older history.<br>
+          Weather, air quality &amp; place names from <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>; the forecast averages two models, ECMWF (European) and ICON (German DWD), with GFS (US NOAA) as a third vote on precipitation, with ECMWF ERA5 reanalysis for older history.<br>
           Radar imagery from <a href="https://www.rainviewer.com" target="_blank" rel="noopener">RainViewer</a> · Map from <a href="https://www.esri.com" target="_blank" rel="noopener">Esri</a> · Backup map &amp; address search from <a href="https://www.mapbox.com" target="_blank" rel="noopener">Mapbox</a>.<br>
           Moon surface from NASA’s <a href="https://svs.gsfc.nasa.gov/4720" target="_blank" rel="noopener">CGI Moon Kit</a> (LRO data, public domain) · Sun and Moon positions from Meeus, <i>Astronomical Algorithms</i> · Compass correction from NOAA’s <a href="https://www.ncei.noaa.gov/products/world-magnetic-model" target="_blank" rel="noopener">World Magnetic Model</a> — all computed on-device.
         </div>
@@ -1753,14 +1753,16 @@
   // what Calgary's airport measured (Oct–Nov 2026), each beat the service's default, and their
   // average had fewer false alarms than ECMWF alone. ICON runs about 7½ days ahead and ECMWF about
   // 15, so later hours are ECMWF's alone; hours and days neither covers are dropped.
-  var FORECAST_MODELS = ["ecmwf_ifs", "icon_seamless"];
+  // Averaged: European and German. The US model only votes on whether an hour is wet (see blendModels).
+  var AVERAGED_MODELS = ["ecmwf_ifs", "icon_seamless"], VOTING_MODELS = AVERAGED_MODELS.concat(["gfs_seamless"]);
+  var FORECAST_MODELS = VOTING_MODELS;
   // Only where the average was checked against what was measured: Canada and the northern US
   // (north of 41.5°N, from the Pacific to the Atlantic). Elsewhere the service's default, which picks
   // the finest local model (e.g. the UK Met Office's 2 km in London, Japan's 5 km in Tokyo).
   function averagedHere(loc) { return +loc.lat >= 41.5 && +loc.lon >= -141 && +loc.lon <= -52; }
   function blendModels(d) {
     if (!d || d.error) return d;
-    var M = FORECAST_MODELS;
+    var M = AVERAGED_MODELS, V = VOTING_MODELS;
     function mean(vals) { var s = 0, n = 0; vals.forEach(function (v) { if (v != null) { s += v; n++; } }); return n ? s / n : null; }
     function dirMean(vals) { // wind direction: average as vectors (350° and 10° make 0°, not 180°)
       var x = 0, y = 0, n = 0;
@@ -1781,7 +1783,9 @@
       Object.keys(block).forEach(function (k) { M.forEach(function (m) { var s = "_" + m; if (k.slice(-s.length) === s) names[k.slice(0, -s.length)] = 1; }); });
       if (!Object.keys(names).length) return block; // a single model's data: nothing to average
       var one = !Array.isArray(block.time);
-      var get = function (name, i) { return M.map(function (m) { var v = block[name + "_" + m]; return one ? v : (v ? v[i] : null); }); };
+      var getIn = function (ms, name, i) { return ms.map(function (m) { var v = block[name + "_" + m]; return one ? v : (v ? v[i] : null); }); };
+      var get = function (name, i) { return getIn(M, name, i); };
+      var isAmount = function (name) { return /^(precipitation|rain|showers|snowfall)(_sum)?$/.test(name); };
       var n = one ? 1 : block.time.length;
       Object.keys(names).forEach(function (name) { if (name !== "weather_code") out[name] = one ? null : new Array(n); });
       if (names.weather_code) out.weather_code = one ? null : new Array(n);
@@ -1795,17 +1799,27 @@
           else v = mean(vals);
           set(name, v == null ? null : /probability|humidity|is_day|direction/.test(name) ? Math.round(v) : Math.round(v * 100) / 100); // percentages stay whole
         });
-        // wet when both models have at least 0.1 mm (0.004 in) in the hour; where only one model reaches
-        // (ICON stops at about 7½ days), when that one does. Checked against Calgary airport (Oct–Dec 2026):
-        // 8 of 10 chips on days that stayed dry went, with only a 0.2 mm trace missed.
-        var cut = units === "imperial" ? 0.004 : 0.1, wv = get(wetKey, i).filter(function (v) { return v != null; });
-        var wet = wv.length ? wv.every(function (v) { return v >= cut; }) : false;
-        if (names.weather_code) set("weather_code", code(get("weather_code", i), wet));
+        // Wet when 2 of the 3 models (European, German, US) have at least 0.1 mm (0.004 in) in the hour;
+        // past the German model's reach (about 7½ days), when both the others do. The amount is the
+        // average of the models that have some, or of all three when all do. Against Calgary airport
+        // (Nov 2024 – Dec 2026) this beat the two-model rules: as few chips on dry days (13%), fewer
+        // wet days missed (16%), amounts closer.
+        var cut = units === "imperial" ? 0.004 : 0.1, all = getIn(V, wetKey, i);
+        var have = [], voters = [];
+        all.forEach(function (v, j) { if (v != null) { have.push(j); if (v >= cut) voters.push(j); } });
+        var wet = have.length > 0 && voters.length >= Math.min(2, have.length);
+        var from = voters.length === have.length ? have : voters; // models the amount comes from
+        if (wet) Object.keys(names).forEach(function (name) {
+          if (!isAmount(name)) return;
+          var vs = getIn(V, name, i), a = mean(from.map(function (j) { return vs[j]; }));
+          set(name, a == null ? null : Math.round(a * 100) / 100);
+        });
+        if (names.weather_code) set("weather_code", code(wet ? from.map(function (j) { return getIn(V, "weather_code", i)[j]; }) : get("weather_code", i), wet));
         // under 0.1 mm (0.004 in) the blend is dry: a trace in one model shows neither an icon nor an amount
         if (!wet && wetKey === "precipitation") ["precipitation", "rain", "showers", "snowfall"].forEach(function (k) { if (k in names) set(k, 0); });
       }
       if (wetKey === "precipitation" && !one) d.blendedHours = true;
-      Object.keys(block).forEach(function (k) { if (!(k in out) && !/_(ecmwf_ifs|icon_seamless)$/.test(k)) out[k] = block[k]; });
+      Object.keys(block).forEach(function (k) { if (!(k in out) && !/_(ecmwf_ifs|icon_seamless|gfs_seamless)$/.test(k)) out[k] = block[k]; });
       return out;
     }
     d.current = blend(d.current, "precipitation");
