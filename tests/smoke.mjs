@@ -1119,6 +1119,25 @@ async function run() {
     await nctx.close();
   }
 
+  // 11j) An hour wet on its chance alone (no amount, a dry icon: the models didn't agree) takes its
+  // word from the temperature: at −5° it's snow, not rain
+  {
+    const f = buildForecast(), H = f.hourly, ni = H.time.indexOf(f.current.time.slice(0, 13) + ":00");
+    H.precipitation = H.precipitation.map(() => 0); H.temperature_2m = H.temperature_2m.map(() => -5);
+    H.weather_code = H.weather_code.map(() => 3); H.precipitation_probability = H.precipitation_probability.map((p, i) => i >= ni + 8 && i <= ni + 12 ? 70 : 10);
+    f.current.weather_code = 3;
+    const sctx = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ["geolocation"], geolocation: { latitude: 51.05, longitude: -114.07 } });
+    const sp = await sctx.newPage();
+    await sp.route(/geocoding-api\.open-meteo\.com\/v1\/reverse/, (r) => r.fulfill(json({ results: [{ name: "Calgary", admin1: "AB", country: "Canada", country_code: "CA", latitude: 51.05, longitude: -114.07 }] })));
+    await sp.route(/api\.open-meteo\.com\/v1\/forecast/, (r) => r.fulfill(json(f)));
+    await sp.route(/(archive-api|air-quality-api)\.open-meteo\.com/, (r) => r.fulfill(json({ daily: { time: [] }, current: { us_aqi: 20 } })));
+    await sp.route(/(api\.rainviewer\.com|tilecache\.rainviewer\.com|api\.mapbox\.com|tile\.openstreetmap\.org|cdnjs\.cloudflare\.com)/, (r) => r.abort());
+    await sp.goto(URL); await sp.waitForSelector("#result:not(.hidden)", { timeout: 20000 });
+    const ol = await sp.$eval("#summary .fcast", (e) => e.textContent.trim());
+    assert(/^Snow likely/.test(ol), `a likely hour at −5° with no amount reads snow, got "${ol}"`);
+    await sctx.close();
+  }
+
   // 11h) When the weather service fails, the last forecast kept for that place is shown with its age
   {
     let down = false;

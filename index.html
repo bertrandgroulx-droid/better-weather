@@ -3693,15 +3693,22 @@
   function closeCond() { els.condBackdrop.classList.add("hidden"); }
 
   // Precipitation type word from a WMO code, for the outlook line.
+  // An hour that's wet on its chance alone has no amount and a dry icon (the models didn't agree on
+  // any), so its kind comes from the temperature: snow at or below about 0°C (33°F), rain above.
+  function coldEnoughForSnow(h, i) {
+    var t = h.temperature_2m ? h.temperature_2m[i] : null;
+    return t != null && t <= (units === "imperial" ? 33 : 0.5);
+  }
   function precipWordAt(h, i, code) {
     var sp = hourSplit(h, i);
     if (sp.total > 0 && sp.rainW / sp.total >= 0.15 && sp.snowW / sp.total >= 0.15) return "Rain and snow";
+    if (!(sp.total > 0) && !(code >= 51)) return coldEnoughForSnow(h, i) ? "Snow" : "Rain";
     return precipWord(code);
   }
   // Is an hour's precipitation rain, snow or a mix (each ≥15% of the water)?
   function precipKind(h, i, code) {
     var sp = hourSplit(h, i);
-    if (!(sp.total > 0)) return (code >= 71 && code <= 77) || code === 85 || code === 86 ? "snow" : "rain";
+    if (!(sp.total > 0)) return (code >= 71 && code <= 77) || code === 85 || code === 86 || (!(code >= 51) && coldEnoughForSnow(h, i)) ? "snow" : "rain";
     var r = sp.rainW / sp.total, sn = sp.snowW / sp.total;
     return r >= 0.15 && sn >= 0.15 ? "mix" : sn > r ? "snow" : "rain";
   }
